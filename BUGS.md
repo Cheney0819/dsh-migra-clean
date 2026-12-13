@@ -225,6 +225,38 @@
 - 回归：`test/compat-0.2.2-rc.5.mjs`（v0–v4、多代并存、v9 未来代、非法名）、`test/host-smoke.mjs`（历史代会话 `/info`）。
 - 教训：**文件名里的版本号是数据，不是常量；永远按宿主的规范名规则解析，而不是硬编码当前代。**
 
+### BUG-032 0.3 删掉了投影缓存的读取门面，冷会话标题静默变空
+
+- 现象：升级到 0.3.0-rc.1 后，未打开的（冷）会话在删除/迁移弹窗里标题为空，只剩会话 id；已打开的会话正常，所以很难第一时间发现。
+- 根因：`sessionTitleOf` 的第二级兜底是 `ctx.sessionProjectionCache.cachedSnapshot(header, ["title"])`，而 0.3.0-rc.1 的 `SessionProjectionCache` 只剩 `checkpointRowsFor` / `checkpointRowsForHeader` / `write`——成品投影的零 I/O 读取整体搬到 `ctx.sessionProjections.getProjectionsFromCache(header, keys, { acceptLowerFormatVersion: true })`。旧代码全程用 `?.` 可选调用，拿不到就返回 null，不报错。
+- 修复：标题解析改为三级——活会话 `sessionProjections.snapshot()` → 冷会话 `sessionProjections.getProjectionsFromCache(header, ["title"], { acceptLowerFormatVersion: true })` → 老宿主 `sessionProjectionCache.cachedSnapshot` / `cachedPredecessorTitle`。`acceptLowerFormatVersion` 必须显式给，否则升级前写下的旧缓存记录一律读不到。
+- 回归：`test/compat-0.3.0-rc.1.mjs`「标题改走 getProjectionsFromCache」「缓存读取带 acceptLowerFormatVersion」「0.2 cachedSnapshot 仍可用」「无缓存来源时返回 null」。
+- 教训：**可选调用（`?.`）会把「接口被删」变成「永远拿不到」，升级核对时必须逐个确认调用点还在，而不是只看有没有抛错。**
+
+### BUG-033 会话条目的发布态字段改名，保护静默失效
+
+- 现象：0.3.0-rc.1 上偶发「迁移/删除正处在创建公告中的会话」时日志写入竞态，Windows 上表现为 rename 偶发失败。
+- 根因：`quiesceSessionForFileOps` 用 `sEntry.appending || sEntry.announcing` 判断「宿主还在分发创建/追加事件，先别动文件」。0.3 把创建公告收进 `announcement` 状态机（`pending` → `dispatching` → 完成），`announcing` 字段消失，判断恒为 false，等待与中止逻辑整段失效。
+- 修复：抽出 `sessionEntryPublishing(entry)` 同时认三种形状（`appending` / `announcing` / `announcement === "dispatching"`），`pending` 不算发布中（此时 detach 是安全的）。
+- 回归：`test/compat-0.3.0-rc.1.mjs`「发布态」6 条 + 「发布中的会话会被安全中止」「发布中的会话没有被 detach」。
+- 教训：**布尔标志被收进状态机时，字段名会一起换；这类判断要写成独立函数并同时认新旧形状，不能内联在业务流程里。**
+
+### BUG-034 `indexHeader` 改成双参，精准索引静默退化成全量重建
+
+- 现象：0.3.0-rc.1 上迁移仍然成功，但每次迁移都会触发一次全盘会话头重扫；会话多时迁移明显变慢（日志里能看到 `[dsh-migra-clean] 精准更新会话头索引 ... 警告`）。
+- 根因：0.3 的签名是 `indexHeader(header: SessionHeader, cwd: SessionCwd)`，cwd 不再从 header 里取，而是第二个参数 `{ status: "directory", path }`。插件只传一个参数 → 每次调用都抛 → `allOk=false` → 退回 `replaceHeaderIndex(await listStoredHeaders())` 全量重建。
+- 修复：两个参数一起给——`indexHeader({ ...header, cwd }, { status: "directory", path: cwd })`。第一参保住 0.2.x 与测试替身，第二参满足 0.3。
+- 回归：`test/compat-0.3.0-rc.1.mjs` 用一个「缺第二参就抛」的 registry 断言：迁移成功、`indexHeader` 收到 SessionCwd、`replaceHeaderIndex` 没有被调用。
+- 教训：**「降级路径能跑通」会掩盖签名变化；回归必须断言「快路径真的被用上了」，而不是只断言最终结果正确。**
+
+### BUG-035 写句柄关闭时序：0.3 起宿主自己会关，插件必须等它
+
+- 现象：Windows 上迁移偶发 `EPERM/EBUSY`，删除偶发目录残留。
+- 根因：0.3.0-rc.1 的 JSONL tracker 在 `session/disposed` 上自己 `close()` 写句柄，并新增 `closeCompletion(id)` 暴露「那次关闭还没结束」。插件原先只遍历 `tracker.openHandles` 同步 `close()`；当宿主先一步开始关闭时，`openHandles` 里可能已经没有该句柄，插件误以为「没有句柄要关」就继续 rename。
+- 修复：关句柄分两路（`openHandles` 全量 + `tracker.writers.get(id)` 兜底），随后若 `tracker.closeCompletion(id)` 返回 Promise 就 `await` 它，再进入 detach/rename。
+- 回归：`test/compat-0.3.0-rc.1.mjs` 用带 `closeCompletion` 的 tracker 断言调用顺序 `close → close-completion → detach`。
+- 教训：**「关句柄」不是一个瞬时动作；宿主一旦把关闭变成异步生命周期，调用方必须能 join 那次关闭。**
+
 ---
 
 ## 二、已知问题（尚未修复 / 明确不修）
@@ -265,6 +297,9 @@
 19. 任何「读源文件 → 原子覆盖源文件」都必须先关闭读句柄再 rename（Windows）。→ BUG-030
 20. 与宿主存储相关的版本常量（`workspace.json` 的 `unit.version`、`_no-cwd` 约定）必须与宿主当前实现对齐，不能沿用旧值。→ 1.5.0
 21. 自定义浮层必须显式声明窗口区域（`data-window-drag-exclude`）；macOS Desktop 自 0.2.2-rc.1 起不再全局 no-drag。→ 1.5.0
+22. 宿主服务的可选调用（`?.`）必须逐个核对「方法还在不在」；0.3 删掉 `cachedSnapshot`/`cachedPredecessorTitle` 后旧代码只是静默返回 null。→ BUG-032
+23. 依赖宿主内部条目的字段名（`appending`/`announcing`/`announcement`、`openHandles`/`writers`）必须写成同时认新旧形状的独立函数。→ BUG-033/035
+24. 升级核对必须区分「结果正确」与「快路径生效」：降级路径会掩盖签名变化。→ BUG-034
 
 ---
 
@@ -273,10 +308,12 @@
 | 改动区域 | 必跑 | 断言数 |
 |---|---|---|
 | 拖拽 / 点击吞噬 / 过期落点 / 主视图重挂 | `npm test`（含 `test/run.mjs` + `test/drag.test.html`） | 16 |
+| 客户端模块装载 / 插槽注册 / effect 卸载 | `test/client-load.mjs` | 15 |
 | 会话头读写（zstd / >8MB 大首帧 / 纯文本 / projectKey） | `test/header.mjs` | 26 |
 | 彻底删除 / 索引新鲜度 / 投影缓存 / 自定义 ID / 失败上报 / 启动清扫 | `test/delete.mjs` | 18 |
 | 迁移事务 / 回滚 / 目标目录校验 | `test/move.mjs` | 17 |
 | 宿主版本对齐（projectKey 逐字节 / 全代际识别 / `_no-cwd`） | `test/compat-0.2.2-rc.5.mjs` | 14 |
+| 0.3.0-rc.1 宿主面对齐（标题门面 / 发布态 / indexHeader 双参 / closeCompletion / engines.dsh） | `test/compat-0.3.0-rc.1.mjs` | 31 |
 | 宿主装载（路由注册 / 原生 req-res / 卸载注销） | `test/host-smoke.mjs` | 23 |
 | 索引性能 | `npm run bench` | 冷热对比 |
 | 删除残留离线核验 | `npm run verify -- <sessionId>` | 逐位置核对 |

@@ -1232,14 +1232,43 @@ window.__ModuleLoader__.load({
       return false;
     }
 
+    /**
+     * 清掉主视图引用（selection + mainReference）。
+     *
+     * 0.3.0-rc.1 的 UiWorkspaceService 仍把 clearMain() 作为私有方法保留，客户端
+     * 插件在运行时照样调得到；但公开目录里只剩 openSession/archiveSession 这些。
+     * 所以先走 clearMain，再退到「直接清选择快照 + 主引用」——两者清的是同一份
+     * 内部状态，不会留下半清状态。
+     */
+    function clearMainReference(ui) {
+      if (typeof ui.clearMain === "function") {
+        ui.clearMain();
+        return true;
+      }
+      let cleared = false;
+      try {
+        if (ui.selection && typeof ui.selection.set === "function") {
+          ui.selection.set({});
+          cleared = true;
+        }
+      } catch {}
+      try {
+        if (ui.mainReference !== undefined) {
+          ui.mainReference = undefined;
+          cleared = true;
+        }
+      } catch {}
+      return cleared;
+    }
+
     /** 把主视图上的会话原地重挂一次（丢弃被 removed 污染的旧实例）。 */
     function remountMainSession(sessionId) {
       const ctx = activeCtx;
       if (!ctx || typeof ctx.get !== "function") return false;
       try {
         const ui = ctx.get("uiWorkspace", false);
-        if (!ui || typeof ui.clearMain !== "function" || typeof ui.openSession !== "function") return false;
-        ui.clearMain();
+        if (!ui || typeof ui.openSession !== "function") return false;
+        clearMainReference(ui);
         ui.openSession(sessionId);
         return true;
       } catch (err) {
