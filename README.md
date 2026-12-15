@@ -6,7 +6,7 @@
 
 <p>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="version" src="https://img.shields.io/badge/version-1.6.0-informational.svg">
+  <img alt="version" src="https://img.shields.io/badge/version-1.6.1-informational.svg">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg">
   <img alt="plugin" src="https://img.shields.io/badge/DeepSeek%20Harness-plugin-8A2BE2.svg">
 </p>
@@ -74,12 +74,12 @@ github:Cheney0819/dsh-migra-clean
 curl -fsSL https://raw.githubusercontent.com/Cheney0819/dsh-migra-clean/main/install.sh | bash -s -- --profile desktop
 ```
 
-脚本做三件事：`dsh plugin add github:...#v1.6.0` → 备份并把包名登记进 `dsh.profile.bundles` → 提示重启。可重复执行（幂等），支持 `--spec file:/路径`、`--no-install`、`--profile <名字>`。
+脚本做三件事：`dsh plugin add github:...#v1.6.1` → 备份并把包名登记进 `dsh.profile.bundles` → 提示重启。可重复执行（幂等），支持 `--spec file:/路径`、`--no-install`、`--profile <名字>`。
 
 ### ③ 手动三条（无 UI、无脚本时）
 
 ```bash
-dsh plugin --profile desktop add github:Cheney0819/dsh-migra-clean#v1.6.0
+dsh plugin --profile desktop add github:Cheney0819/dsh-migra-clean#v1.6.1
 node -e 'const fs=require("fs"),p=process.env.HOME+"/.dsh/profiles/desktop/package.json";const d=JSON.parse(fs.readFileSync(p,"utf8"));d.dsh??={};d.dsh.profile??={};const b=d.dsh.profile.bundles??=[];if(!b.includes("dsh-migra-clean"))b.push("dsh-migra-clean");fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n");console.log("bundles:",b.join(", "));'
 # 重启 DeepSeek Harness
 ```
@@ -250,8 +250,8 @@ npm run verify session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ## 开发与测试
 
 ```bash
-npm test        # 全套：前端拖拽通道 + 客户端装载 + Zstd多帧/纯文本 + 彻底删除 + 迁移回滚 + 宿主版本对齐（143 项 node 断言 + 16 项浏览器断言）
-npm run test:node  # 只跑不需要浏览器的部分（143 项断言，CI 友好）
+npm test        # 全套：前端拖拽通道 + 客户端装载 + Zstd多帧/纯文本 + 彻底删除 + 迁移回滚 + 宿主版本对齐（156 项 node 断言 + 16 项浏览器断言）
+npm run test:node  # 只跑不需要浏览器的部分（156 项断言，CI 友好）
 npm run bench   # 索引性能基准测试（2000 个会话冷热对比）
 npm run verify  # 删除残留核验（需传 sessionId）
 ```
@@ -263,13 +263,14 @@ npm run verify  # 删除残留核验（需传 sessionId）
 - `test/move.mjs`：迁移事务回归，覆盖正常迁移、rename 失败回滚、attach 失败回滚、目标目录缺失拒绝（17 条断言）。
 - `test/compat-0.2.2-rc.5.mjs`：宿主版本对齐回归，覆盖 `projectKey` 与真实磁盘目录名逐字节一致、`session.jsonl`/`session.vN.jsonl[.zstd]` 全代际识别（v0–v4）、多代并存取最高代、未知未来代与非法文件名、`_no-cwd` 约定（14 条断言，无需浏览器）。
 - `test/compat-0.3.0-rc.1.mjs`：0.3.0-rc.1 宿主面对齐回归，逐条钉死冷会话标题改走 `getProjectionsFromCache`、发布态字段 `announcing → announcement`、`indexHeader(header, SessionCwd)` 双参签名、`tracker.closeCompletion` 等待顺序，以及 `engines.dsh` 对 0.3.0-rc.1 的接受与对 0.4.0 的拒绝（31 条断言，无需浏览器）。
+- `test/compat-0.3.0-rc.2.mjs`：0.3.0-rc.2 增量面回归，钉死 workspace 注册表新增的 `missingSessionPaths`（「cwd 合法但目录缺失」的会话仍被 `candidateMatches()` 认领）在删除、迁移快路径与降级分支里都会被摘掉（12 条断言，无需浏览器）。
 - `test/host-smoke.mjs`：宿主装载冒烟，用最小 ctx 复刻 `webServer.register({kind,path,handler})` 与 `ctx.effect` 契约，起真 HTTP 服务跑通 4 条路由（含历史代会话的 `/info`），并验证卸载后路由全部注销（23 条断言，无需浏览器）。
 - `scripts/verify-clean.mjs`：离线核验工具，支持 `encodeSegment` 编码路径，逐项核对指定会话在各存储位置的绝对清洁度。
 
 ## 已知限制
 
 - **不上架 npm registry**：安装走 `github:` / Git URL / tarball / 本地目录规格（宿主插件需要 `cordis.patch.yml` 与 `dsh.client.inject` 声明才能被装配），因此包本身不发布到 npm。
-- **适配版本**：本版按 DeepSeek Harness **`0.3.0-rc.1`** 的接口与磁盘布局核对，并保留对 `0.2.2-rc.5` 的兼容（`engines.dsh: ">=0.2.2-rc.5 <0.4.0-0"`，宿主用 `includePrerelease` 判定）。会话日志按宿主「代际」规则发现，v0–v4 全代际可读，未来 `vN` 无需改动也能识别；`workspace.json` 存储域仍是 version 2，投影缓存仍是 `session_projcache` 域的 `sessions` 表（每会话一个 JSON）。0.3 把四处宿主面悄悄换了形（缓存读取门面、发布态字段、`indexHeader` 签名、写句柄关闭时序），本版已逐条适配并加回归；但若宿主继续改动 `~/.dsh` 的目录结构、存储域版本或本插件依赖的内部服务（`sessions` / `agents` / `workspaceRegistry` / `sessionQuery` / `sessionPersistence` / `sessionProjectionCache` / `sessionProjections`），仍可能出现降级——插件对这些服务全部是「取不到就跳过」的可选调用，不会因此让宿主启动失败。
+- **适配版本**：本版按 DeepSeek Harness **`0.3.0-rc.2`** 的接口与磁盘布局核对，并保留对 `0.2.2-rc.5` 的兼容（`engines.dsh: ">=0.2.2-rc.5 <0.4.0-0"`，宿主用 `includePrerelease` 判定；实测 rc.2 / rc.1 / 0.3.0 均接受，0.4.0-rc.1 起拒绝）。会话日志按宿主「代际」规则发现，v0–v4 全代际可读，未来 `vN` 无需改动也能识别；`workspace.json` 存储域仍是 version 2，投影缓存仍是 `session_projcache` 域的 `sessions` 表（每会话一个 JSON），记录 identity 仍是 `formatVersion`/`createdAt`/`cwd`/`isSeeded`/`inheritedEventCount` 五项。0.3 把五处宿主面悄悄换了形（缓存读取门面、发布态字段、`indexHeader` 签名、写句柄关闭时序、rc.2 的 `missingSessionPaths`），本版已逐条适配并加回归；但若宿主继续改动 `~/.dsh` 的目录结构、存储域版本或本插件依赖的内部服务（`sessions` / `agents` / `workspaceRegistry` / `sessionQuery` / `sessionPersistence` / `sessionProjectionCache` / `sessionProjections`），仍可能出现降级——插件对这些服务全部是「取不到就跳过」的可选调用，不会因此让宿主启动失败。
 - 迁移会**先停会话**，长任务跑到一半时会被中断（这是为了保证日志一致）。
 - 归档会话、空白会话在原生拖拽里不可拖，本插件用指针通道兜底；但落在「当前工作区」依旧会拒绝。
 - 删除不清理第三方插件自建的账本数据。
@@ -309,6 +310,7 @@ npm run verify  # 删除残留核验（需传 sessionId）
 
 | 版本 | 变化 |
 |---|---|
+| **1.6.1** | 适配 DeepSeek Harness **0.3.0-rc.2**（`engines.dsh` 范围不变，实测 rc.2/rc.1/0.3.0 均接受）。rc.1 → rc.2 的官方升级指南只把 CUA 从可选包移入内置设置，与本插件零交集；但 rc.2 在 workspace 注册表新增 `missingSessionPaths: Set<SessionId>`——「cwd 是合法路径、目录当前不存在（ENOENT）」的会话靠它继续被 `candidateMatches()` 认领，不会掉进「未分组」。插件的删除与迁移只清 `sessionPaths` + `invalidSessionPaths`，漏了这个新集合，于是**已删除的会话 ID 仍被工作区认领**，直到宿主下次全量重扫才自愈。本版在 `destroySession` 与 `syncHeaderIndex` 的降级分支补上清理（快路径 `indexHeader` 内部本来就会清）。新增 `test/compat-0.3.0-rc.2.mjs`（12 条，含删除 / 迁移快路径 / 降级分支三种情形，并做了「撤掉修复必失败」的反向验证） |
 | **1.6.0** | 适配 DeepSeek Harness **0.3.0-rc.1**（保留 0.2.2-rc.5 兼容，`engines.dsh: ">=0.2.2-rc.5 <0.4.0-0"`）：①冷会话标题改走 `sessionProjections.getProjectionsFromCache(header, ["title"], { acceptLowerFormatVersion: true })`——0.3 删掉了 `sessionProjectionCache.cachedSnapshot` / `cachedPredecessorTitle`，旧代码会静默拿不到标题；②会话条目的发布态从 `appending`/`announcing` 两个布尔字段收进 `announcement` 状态机，`quiesce` 的「发布中不许动文件」保护同时认两种形状（此前在 0.3 上会静默失效）；③`workspaceRegistry.indexHeader` 改成 `(header, SessionCwd)` 双参，精准 O(1) 索引恢复生效，不再退化成全量重建；④写句柄关闭后等待 `tracker.closeCompletion(id)` 落定再 rename（0.3 起宿主自己在 `session/disposed` 上关句柄，不等会让 Windows 的目录 rename 撞上未关闭句柄）；⑤客户端主视图清理加「`clearMain` → 直接清 selection/mainReference」双路径。新增 `test/compat-0.3.0-rc.1.mjs`（31 条）与 `test/client-load.mjs`（15 条，无需浏览器即可验证客户端插槽注册） |
 | **1.5.0** | 适配 DeepSeek Harness **0.2.2-rc.5**：会话日志改为按宿主的「代际」规则发现（`session.jsonl` / `session.vN.jsonl`，压缩版再加 `.zstd`，取最高代），不再写死 `v4` 文件名——历史代会话不再漏读、漏删、漏搬；`projectKey` 空 cwd 对齐宿主的 `_no-cwd`；`workspace.json` 兜底写回对齐存储域 version 2；客户端 `dsh.client.inject` 里已不存在的 `@deepseek-ai/dsh-client-ui-slots` 换成实际提供 `slots` 服务的 `@deepseek-ai/dsh-client-ui-renderer`；三个浮层（右键菜单 / 全屏遮罩 / Toast）显式声明 `data-window-drag-exclude`，适配 macOS Desktop 取消全局 no-drag 排除的变更；声明 `engines.dsh`；修复 Windows 上「改写会话 cwd 必然 EPERM」的句柄顺序问题（源文件句柄未关闭就 rename），迁移在 Windows 恢复可用；新增 `test/compat-0.2.2-rc.5.mjs`、`test/host-smoke.mjs` 与 `npm run test:node` |
 | **1.4.4** | 启动时自动清扫 `~/.dsh/sessions` 下的空项目索引目录（空目录或仅含 `.DS_Store`），只删缓存空壳、不碰非空会话与真实项目目录；新增启动清扫回归用例 |

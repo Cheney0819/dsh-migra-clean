@@ -257,6 +257,20 @@
 - 回归：`test/compat-0.3.0-rc.1.mjs` 用带 `closeCompletion` 的 tracker 断言调用顺序 `close → close-completion → detach`。
 - 教训：**「关句柄」不是一个瞬时动作；宿主一旦把关闭变成异步生命周期，调用方必须能 join 那次关闭。**
 
+### BUG-036 rc.2 新增 `missingSessionPaths`，删除后会话 ID 仍被工作区认领
+
+- 现象：0.3.0-rc.2 上删掉会话后，`~/.dsh` 里已经干净了，但工作区内存注册表仍把该 ID 当作成员候选；宿主重启（全量重扫）后才彻底消失。因为 `candidateMatches` 仍为 true，就等于「删了但还占着位置」。
+- 根因：rc.2 在 `WorkspaceRegistry` 新增
+  ```ts
+  private readonly missingSessionPaths = new Set<SessionId>()
+  candidateMatches: (id, path) =>
+    this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id)
+  ```
+  语义是「cwd 是合法路径、但目录当前不存在（ENOENT）」——这类会话不掉进「未分组」。插件的删除只清 `headers` / `sessionPaths` / `invalidSessionPaths`，漏了这个新集合；迁移的降级分支同样只清 `sessionPaths`。
+- 修复：`destroySession` 的注册表缓存清理与 `syncHeaderIndex` 的逐条失效分支都补 `registry.missingSessionPaths?.delete(...)`。迁移快路径走 `indexHeader(header, SessionCwd)`，宿主内部本来就会 `missingSessionPaths.delete(id)`，无需额外处理。
+- 回归：`test/compat-0.3.0-rc.2.mjs`——删除、迁移快路径、迁移降级分支三种情形各断言一次；并做过反向验证（撤掉两行清理后恰好崩「删除」与「降级分支」两条，快路径仍过，正好印证宿主内部会自愈）。
+- 教训：**宿主给索引「加一个 Set」比「改一个签名」更隐蔽**——签名变了会抛，集合漏清不会；升级核对要连新增的私有集合一起数。
+
 ---
 
 ## 二、已知问题（尚未修复 / 明确不修）
@@ -300,6 +314,7 @@
 22. 宿主服务的可选调用（`?.`）必须逐个核对「方法还在不在」；0.3 删掉 `cachedSnapshot`/`cachedPredecessorTitle` 后旧代码只是静默返回 null。→ BUG-032
 23. 依赖宿主内部条目的字段名（`appending`/`announcing`/`announcement`、`openHandles`/`writers`）必须写成同时认新旧形状的独立函数。→ BUG-033/035
 24. 升级核对必须区分「结果正确」与「快路径生效」：降级路径会掩盖签名变化。→ BUG-034
+25. 宿主的索引集合（`sessionPaths` / `invalidSessionPaths` / `missingSessionPaths` / `headers`）必须**成套**清理，新增集合要同步进删除与迁移的失效分支。→ BUG-036
 
 ---
 
@@ -314,6 +329,7 @@
 | 迁移事务 / 回滚 / 目标目录校验 | `test/move.mjs` | 17 |
 | 宿主版本对齐（projectKey 逐字节 / 全代际识别 / `_no-cwd`） | `test/compat-0.2.2-rc.5.mjs` | 14 |
 | 0.3.0-rc.1 宿主面对齐（标题门面 / 发布态 / indexHeader 双参 / closeCompletion / engines.dsh） | `test/compat-0.3.0-rc.1.mjs` | 31 |
+| 0.3.0-rc.2 增量面（`missingSessionPaths` 删除 / 迁移快路径 / 降级分支） | `test/compat-0.3.0-rc.2.mjs` | 12 |
 | 宿主装载（路由注册 / 原生 req-res / 卸载注销） | `test/host-smoke.mjs` | 23 |
 | 索引性能 | `npm run bench` | 冷热对比 |
 | 删除残留离线核验 | `npm run verify -- <sessionId>` | 逐位置核对 |

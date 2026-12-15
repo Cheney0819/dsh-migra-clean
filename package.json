@@ -1,6 +1,6 @@
 {
   "name": "dsh-migra-clean",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "DeepSeek Harness 侧边栏插件：彻底删除会话、跨工作区迁移（含 cwd 与日志搬迁），支持拖拽与右键菜单。",
   "type": "module",
   "license": "MIT",
@@ -14,8 +14,8 @@
     "drag-and-drop"
   ],
   "scripts": {
-    "test": "node test/run.mjs && node test/client-load.mjs && node test/header.mjs && node test/delete.mjs && node test/move.mjs && node test/compat-0.2.2-rc.5.mjs && node test/compat-0.3.0-rc.1.mjs && node test/host-smoke.mjs",
-    "test:node": "node test/client-load.mjs && node test/header.mjs && node test/delete.mjs && node test/move.mjs && node test/compat-0.2.2-rc.5.mjs && node test/compat-0.3.0-rc.1.mjs && node test/host-smoke.mjs",
+    "test": "node test/run.mjs && node test/client-load.mjs && node test/header.mjs && node test/delete.mjs && node test/move.mjs && node test/compat-0.2.2-rc.5.mjs && node test/compat-0.3.0-rc.1.mjs && node test/compat-0.3.0-rc.2.mjs && node test/host-smoke.mjs",
+    "test:node": "node test/client-load.mjs && node test/header.mjs && node test/delete.mjs && node test/move.mjs && node test/compat-0.2.2-rc.5.mjs && node test/compat-0.3.0-rc.1.mjs && node test/compat-0.3.0-rc.2.mjs && node test/host-smoke.mjs",
     "bench": "node test/bench-index.mjs",
     "verify": "node scripts/verify-clean.mjs"
   },
